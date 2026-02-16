@@ -1,0 +1,202 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  PLAYER
+  ADMIN
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  TICKET_PURCHASE
+  WINNING_PAYOUT
+  DEMO_CREDIT
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum DrawStatus {
+  SCHEDULED
+  COMMITTED
+  COMPLETED
+  CANCELLED
+}
+
+enum TicketStatus {
+  PENDING
+  ACTIVE
+  WON
+  LOST
+  EXPIRED
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String?
+  password      String?   // Hashed password
+  role          UserRole  @default(PLAYER)
+  
+  // Demo/Real money account
+  demoBalance   Int       @default(10000) // In cents (starts with $100 demo)
+  realBalance   Int       @default(0)      // In cents
+  
+  // Compliance fields
+  dateOfBirth   DateTime?
+  country       String?
+  state         String?
+  complianceAccepted Boolean @default(false)
+  ageVerified   Boolean   @default(false)
+  
+  // Timestamps
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLoginAt   DateTime?
+  
+  // Relations
+  tickets       Ticket[]
+  transactions  Transaction[]
+  auditLogs     AuditLog[]
+  
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+model Draw {
+  id              String      @id @default(uuid())
+  drawId          String      @unique // Format: YYYY-MM-DD-16 or YYYY-MM-DD-20
+  drawDate        DateTime
+  timeSlot        Int         // 16 for 4PM, 20 for 8PM ET
+  status          DrawStatus  @default(SCHEDULED)
+  
+  // Commit-reveal provably fair system
+  serverSeed      String?     // Random seed used for draw
+  serverSeedHash  String?     // Hash of seed + drawId (committed before draw)
+  revealedAt      DateTime?   // When seed was revealed
+  
+  // Draw results
+  winningNumber   Int?        // 0-9999
+  totalTickets    Int         @default(0)
+  totalSales      Int         @default(0) // In cents
+  totalPayouts    Int         @default(0) // In cents
+  
+  // Timestamps
+  createdAt       DateTime    @default(now())
+  completedAt     DateTime?
+  
+  // Relations
+  tickets         Ticket[]
+  
+  @@index([drawDate])
+  @@index([status])
+  @@index([drawId])
+  @@map("draws")
+}
+
+model Ticket {
+  id              String        @id @default(uuid())
+  ticketNumber    Int           // 0-9999
+  cost            Int           // In cents
+  
+  status          TicketStatus  @default(PENDING)
+  isWinner        Boolean       @default(false)
+  payoutAmount    Int           @default(0) // In cents
+  
+  // Timestamps
+  createdAt       DateTime      @default(now())
+  purchasedAt     DateTime?
+  resultCheckedAt DateTime?
+  
+  // Relations
+  userId          String
+  user            User          @relation(fields: [userId], references: [id])
+  
+  drawId          String
+  draw            Draw          @relation(fields: [drawId], references: [id])
+  
+  transactionId   String?
+  transaction     Transaction?  @relation(fields: [transactionId], references: [id])
+  
+  @@index([userId])
+  @@index([drawId])
+  @@index([ticketNumber])
+  @@index([status])
+  @@map("tickets")
+}
+
+model Transaction {
+  id              String            @id @default(uuid())
+  type            TransactionType
+  status          TransactionStatus @default(PENDING)
+  
+  amount          Int               // In cents (positive for credit, negative for debit)
+  balanceAfter    Int               // User balance after transaction
+  
+  // Payment details (for real money)
+  paymentMethod   String?
+  paymentId       String?           // External payment processor ID
+  
+  // Metadata
+  description     String?
+  metadata        Json?             // Flexible metadata for different transaction types
+  
+  // Timestamps
+  createdAt       DateTime          @default(now())
+  processedAt     DateTime?
+  
+  // Relations
+  userId          String
+  user            User              @relation(fields: [userId], references: [id])
+  
+  tickets         Ticket[]
+  
+  @@index([userId])
+  @@index([type])
+  @@index([status])
+  @@index([createdAt])
+  @@map("transactions")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  action      String   // e.g., "DRAW_COMPLETED", "TICKET_PURCHASED"
+  entityType  String   // e.g., "Draw", "Ticket", "User"
+  entityId    String?
+  
+  // Change tracking
+  oldValue    Json?
+  newValue    Json?
+  
+  // Request context
+  ipAddress   String?
+  userAgent   String?
+  
+  // Timestamps
+  createdAt   DateTime @default(now())
+  
+  // Relations
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  
+  @@index([action])
+  @@index([entityType])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
